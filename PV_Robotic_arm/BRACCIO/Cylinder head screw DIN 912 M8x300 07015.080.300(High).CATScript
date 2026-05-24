@@ -1,0 +1,1849 @@
+﻿' Sub to update a object in part'
+Sub UpdateObjectErr(activepart,objecttoupdate,strErrAdd)
+  activepart.InWorkObject = objecttoupdate
+  On Error Resume Next
+  activepart.UpdateObject(objecttoupdate)
+  if Err.Number<>0 then
+    SaveErrNum=Err.Number
+    SaveErrDesc=Err.Description & ": " & vbCrLf & strErrAdd
+    SaveErrHCon=Err.HelpContext
+    SaveErrHFil=Err.HelpFile
+    SaveErrSour=Err.Source
+    On Error Goto 0
+    Err.Raise SaveErrNum,SaveErrSour,SaveErrDesc,SaveErrHFil,SaveErrHCon
+  end if
+  On Error Goto 0
+End Sub
+
+' Sub to update whole part'
+Sub UpdatePartErr(activepart,strErrAdd)
+  On Error Resume Next
+  activepart.Update
+  if Err.Number<>0 then
+    SaveErrNum=Err.Number
+    SaveErrDesc=Err.Description & ": " & vbCrLf & strErrAdd
+    SaveErrHCon=Err.HelpContext
+    SaveErrHFil=Err.HelpFile
+    SaveErrSour=Err.Source
+    On Error Goto 0
+    Err.Raise SaveErrNum,SaveErrSour,SaveErrDesc,SaveErrHFil,SaveErrHCon
+  end if
+  On Error Goto 0
+End Sub
+
+Function GetNearestFaceReferenceByPoint(wpart, x, y, z)
+  CATIA.HSOSynchronized = False
+  CATIA.RefreshDisplay = False
+  Set shapeFactory1 = wpart.ShapeFactory
+  Set hybridShapeFactory1 = wpart.HybridShapeFactory
+  Set Body = wpart.MainBody
+  Set HybridBody1 = wPart.hybridBodies.item(1)
+  set point = hybridShapeFactory1.AddNewPointCoord(x, y, z)
+  HybridBody1.AppendHybridShape point 
+  wpart.Update
+  Set selection = CATIA.ActiveDocument.Selection
+  selection.Clear
+  selection.Search "Topology.CGMFace, all"
+  set pointReference = wpart.CreateReferenceFromObject(point)
+  set spaworkbench = CATIA.ActiveDocument.GetWorkbench("SPAWorkbench")
+  set pointmeasure = spaworkbench.GetMeasurable(point)
+  mindistance = 308000000
+  set targetface = nothing
+  for i = 1 to selection.Count
+    distance = pointmeasure.GetMinimumDistance(selection.Item(i).Reference)
+    if distance < mindistance then
+      set targetface = selection.Item(i).Reference
+      mindistance = distance
+      if mindistance < 0.001 then exit for
+    end if
+  next
+  selection.Clear
+  selection.Add point
+  selection.Delete
+  Set GetNearestFaceReferenceByPoint = targetface
+  CATIA.HSOSynchronized = True
+  CATIA.RefreshDisplay = True
+End Function
+
+sub CreateFolder(sFolder)
+
+	dim tmp1
+	tmp1=replace(sfolder,"/",catia.FileSystem.FileSeparator)
+	dim tmp2
+	tmp2=replace(tmp1,"\",catia.FileSystem.FileSeparator)
+	dim oShell
+	Set oShell = CreateObject("WScript.Shell")
+	sFolder=oShell.ExpandEnvironmentStrings(tmp2)
+	dim fs
+	set fs=createobject("Scripting.Filesystemobject")
+	dim sAbsFolder
+	sAbsFolder = fs.GetAbsolutePathName(sFolder)
+	if not (fs.FolderExists(sAbsFolder)) then
+		 CreateFolderRecursive(sAbsFolder)
+	end if
+
+end sub
+
+
+sub CreateFolderRecursive(sFolder)
+
+	dim fs
+	set fs=createobject("Scripting.Filesystemobject")
+	if not (fs.FolderExists(sFolder)) then
+		CreateFolderRecursive fs.GetParentFolderName(sFolder)
+		fs.CreateFolder(sFolder)
+	end if
+
+end sub
+
+sub ApplyColors(arrSurf,arrSurfVal,arrPointmeasure,arrPointVal,arrR,arrG,arrB)
+  dim i
+  dim j
+  for j = 0 to ubound(arrPointmeasure)
+    set pointmeasure1 = arrPointmeasure(j)
+    mindistance = 308000000
+     set targetface = nothing
+    for each surf1 in arrSurf
+      distance = pointmeasure1.GetMinimumDistance(surf1)
+      if distance < mindistance then
+        mindistance = distance
+        set targetface = surf1
+      end if
+    next
+    if not(targetface is nothing) then
+      CATIA.ActiveDocument.selection.clear
+      CATIA.ActiveDocument.selection.add(targetface)
+      CATIA.ActiveDocument.selection.VisProperties.SetRealColor arrR(j),arrG(j),arrB(j),1
+      CATIA.ActiveDocument.selection.clear
+    end if
+  next
+
+End sub
+
+Dim storePath
+
+' Sub to read the Store Path
+Function ReadSPath()
+  os = UCase(Left(CATIA.SystemConfiguration.OperatingSystem, 3))
+  sep = "/"
+  If (os = "WIN") Or (os = "INT") Then
+    sep = "\"
+  End If
+
+  If (Len(storePath) = 0) Then
+    ret = InputBox("Enter Path for CATPart or CATProduct (e.g. c:" + sep + "catfiles" + sep + ")", "Save as")
+    storePath = ret
+  End If
+
+  Set fso = CreateObject("Scripting.FileSystemObject")
+
+  If (Len(storePath) = 0) Or (fso.FolderExists(storePath) = False) Then
+    Set fso = Nothing
+    ReadSPath = Empty
+    Exit Function
+  End If
+
+  If (Mid(storePath, Len(storePath), 1) <> sep) Then
+    storePath = storePath + sep
+  End If
+
+  ReadSPath = storePath
+  Set fso = Nothing
+End Function
+
+' Sub to store a document'
+Sub SaveDocument(document, name)
+  dim bSaveDFA
+  bSaveDFA = CATIA.DisplayFileAlerts
+  CATIA.DisplayFileAlerts = false
+  document.SaveAs storePath & name
+  CATIA.DisplayFileAlerts = bSaveDFA
+End Sub
+
+ Sub ProcessDocumentBeforeSave (document, name)
+ If (TypeName(document) = "ProductDocument") Then
+ Set partDocument1 = CATIA.ActiveDocument
+ Set selection1 = partDocument1.Selection
+ selection1.Search ("Name=AVL_WEIGHT,in")
+ If (selection1.Count = 1) Then
+   selection1.Clear
+   selection1.Search ("(Name=Masse + Name=Mass);in")
+ Set measure_inertia =selection1.Item(1)
+ catia.StartCommand ("MeasureUpdate")
+ End If
+ ElseIf (TypeName(document) = "PartDocument") Then
+ Set partDocument1 = CATIA.ActiveDocument
+ Set selection1 = partDocument1.Selection
+ Set partDocument1 = CATIA.ActiveDocument
+ Set selection1 = partDocument1.Selection
+ selection1.Search ("Name=AVL_WEIGHT,in")
+ If (selection1.Count = 1) Then
+ selection1.Clear
+ selection1.Search ("(Name=Masse + Name=Mass);in")'
+ Set part1 = partDocument1.Part
+ Set measure_inertia =selection1.Item(1)
+ partDocument1.Part.UpdateObject (measure_inertia.Value)
+ End If
+ End If
+End Sub
+
+' Sub to export a document'
+Sub ExportDocument(document, name, format)
+  document.ExportData storePath & name, format
+End Sub
+
+' Sub to retrieve a name in capital letters'
+Function GetUCaseName(name)
+  ucaseName = Left(name, InStrRev(name, ".") - 1)
+  extension = Right(name, Len(name) - InStr(name, ".") + 1)
+  GetUCaseName = UCase(ucaseName) + extension
+End Function
+
+Function GetBrep(SelectionToBRepDisplayName As String) As String
+  MyBRepName = Replace(SelectionToBRepDisplayName, "Selection_", "")
+  MyBRepName = Left(MyBRepName, InStrRev(MyBRepName, "));"))
+  MyBRepName = MyBRepName + ");WithTemporaryBody;WithoutBuildError;WithDefaultFeatureSupport;MonoFond;MFBRepVersion_CXR15)"
+  GetBrep = MyBRepName
+End Function
+
+Function GetFaceEdgeSelections(document, faceSelection)
+  searchStr = faceSelection.Reference.DisplayName
+  searchStr = Mid(searchStr, InStr(searchStr, "Brp:"))
+  catiaRelease = CATIA.SystemConfiguration.Release
+  if (catiaRelease < 30) Then
+    searchStr = Left(searchStr, InStr(searchStr, "Cf11:()") + 6)
+  ElseIf  ((catiaRelease = 30) or (catiaRelease = 31)) Then 
+    searchStr = Left(searchStr, InStr(searchStr, "Cf12:()") + 6)
+  ElseIf (catiaRelease = 32) Then 
+    searchStr = Left(searchStr, InStr(searchStr, "Cf14:()") + 6)
+  End If
+  Set selection = document.Selection
+  selection.Clear
+  selection.Search "Topology.CGMEdge, all"
+  Dim edgeArr(1000)
+  i = 1
+  For j = 1 To selection.Count
+    Set selEdge = selection.Item2(j)
+    edgeRef = selEdge.Reference.DisplayName
+    If (InStr(edgeRef, searchStr)) Then
+      Set edgeArr(i) = selEdge
+      i = i + 1
+    End If
+  Next
+  edgeArr(0) = i - 1
+  GetFaceEdgeSelections = edgeArr
+  selection.Clear
+End Function
+
+Function GetFaceFaceEdgeSelections(document, faceSelection1, faceSelection2)
+  searchStr1 = faceSelection1.Reference.DisplayName
+  searchStr1 = Mid(searchStr1, InStr(searchStr1, "Brp:"))
+  catiaRelease = CATIA.SystemConfiguration.Release
+  if (catiaRelease < 30) Then
+    searchStr1 = Left(searchStr1, InStr(searchStr1, "Cf11:()") + 6)
+  ElseIf  ((catiaRelease = 30) or (catiaRelease = 31)) Then 
+    searchStr1 = Left(searchStr1, InStr(searchStr1, "Cf12:()") + 6)
+  ElseIf (catiaRelease = 32) Then 
+    searchStr1 = Left(searchStr1, InStr(searchStr1, "Cf14:()") + 6)
+  End If
+  searchStr2 = faceSelection2.Reference.DisplayName
+  searchStr2 = Mid(searchStr2, InStr(searchStr2, "Brp:"))
+  if (catiaRelease < 30) Then
+    searchStr2 = Left(searchStr2, InStr(searchStr2, "Cf11:()") + 6)
+  ElseIf  ((catiaRelease = 30) or (catiaRelease = 31)) Then 
+    searchStr2 = Left(searchStr2, InStr(searchStr2, "Cf12:()") + 6)
+  ElseIf (catiaRelease = 32) Then 
+    searchStr2 = Left(searchStr2, InStr(searchStr2, "Cf14:()") + 6)
+  End If
+  Set selection = document.Selection
+  selection.Clear
+  selection.Search "Topology.CGMEdge, all"
+  Dim edgeArr(1000)
+  i = 1
+  For j = 1 To selection.Count
+    Set selEdge = selection.Item2(j)
+    edgeRef = selEdge.Reference.DisplayName
+    If (InStr(edgeRef, searchStr1) And InStr(edgeRef, searchStr2)) Then
+      Set edgeArr(i) = selEdge
+      i = i + 1
+    End If
+  Next
+  edgeArr(0) = i - 1
+  GetFaceFaceEdgeSelections = edgeArr
+  selection.Clear
+End Function
+
+  Function GetFaceReferenceByPoint(document, wpart, bodycurrent, x, y, z,nx,ny,nz,eps,isfaceconic)
+    Set shapeFactory1 = wpart.ShapeFactory
+    Set hybridShapeFactory1 = wpart.HybridShapeFactory
+    Set Body = wpart.MainBody
+    Set Point = hybridShapeFactory1.AddNewPointCoord(x, y, z)
+     Set HybridBody1 = wPart.hybridBodies.item(1)
+     HybridBody1.AppendHybridShape Point
+     UpdateObjectErr wPart, Point, wPart.name & "/" & HybridBody1.name & "/" & Point.name
+    Set Selection = document.Selection
+    Selection.Clear
+    Selection.Add(bodycurrent)
+    Selection.Search ("Topology.CGMFace, sel")
+    Set pointReference = wpart.CreateReferenceFromObject(Point)
+    Set SPAWorkbench = document.GetWorkbench("SPAWorkbench")
+    Set pointmeasure = SPAWorkbench.GetMeasurable(Point)
+    mindistance = eps
+    Set targetface1 = Nothing
+    Set targetReferenceface1 = Nothing
+    Set faceSelection = Nothing
+    Set facereference = Nothing
+    Set Face = Nothing
+    Dim varCATSafeArrayVariant(3) As Variant
+    Dim dir1(3) As Variant
+    Dim dir2(3) As Variant
+    Dim i,k,facelist()
+    k = 0
+    For i = 1 To Selection.Count
+      Set faceSelection = Selection.Item(i)
+      Set facereference = faceSelection.Reference
+      Set Face = faceSelection.Value
+      validface = False
+      If faceSelection.Type = "PlanarFace" Then
+        Face.GetFirstAxis (dir1)
+        Face.GetSecondAxis (dir2)
+        varCATSafeArrayVariant(0) = dir1(1) * dir2(2) - dir1(2) * dir2(1)
+        varCATSafeArrayVariant(1) = dir1(2) * dir2(0) - dir1(0) * dir2(2)
+        varCATSafeArrayVariant(2) = dir1(0) * dir2(1) - dir1(1) * dir2(0)
+        validFace = True
+      ElseIf faceSelection.Type = "CylindricalFace" Then
+        Face.GetDirection (varCATSafeArrayVariant)
+        validface = True
+      Else
+        k = k+1
+        redim preserve facelist(k)
+        set facelist(k) = facereference
+      End If
+      If validface Then
+        sk = Abs(varCATSafeArrayVariant(0) * nx + varCATSafeArrayVariant(1) * ny + varCATSafeArrayVariant(2) * nz)
+        If sk > 1 - 0.00001 Then
+          Distance = pointmeasure.GetMinimumDistance(facereference)
+          If Distance < mindistance Then
+            Set targetface1 = faceSelection
+            Set targetReferenceface1 = facereference
+            mindistance = Distance
+          End If
+        End If
+      End If
+    Next
+    if  targetReferenceface1 is nothing then
+      for i = 1 to k
+       set faceconic = facelist (i)
+    	  Set facemeasure = SPAWorkbench.GetMeasurable(faceconic)
+    	  If facemeasure.GeometryName = "6" Then
+    	     Distance = pointmeasure.GetMinimumDistance(faceconic)
+    	     If Distance < eps Then
+    		    Set targetReferenceface1 = faceconic
+    		    Set GetFaceReferenceByPoint = targetReferenceface1
+    		    isfaceconic  = 1
+    		    Selection.Clear
+           Selection.Add (Point)
+           Selection.Delete
+    	      Exit Function
+    	   End If
+    	  End If
+      next
+    end if
+    Selection.Clear
+    Selection.Add (Point)
+    Selection.Delete
+    Set GetFaceReferenceByPoint = targetReferenceface1
+  End Function
+' Sub to publish a object in part'
+Sub PublishInPart(oPart, oToPublish)
+  Dim oHS1,oHB1,prod1,pubs1,sPubName,refProd1,pub1 
+  set oHS1 = oToPublish.Parent
+  set oHB1 = oHS1.Parent
+  set prod1 = oPart.Parent.product
+  set pubs1 = prod1.Publications
+  sPubName = oToPublish.Name
+  sPubName = Replace(sPubName, "!", "_")
+  sPubName = Replace(sPubName, ":", "_")
+  sPubName = Replace(sPubName, "<", "_")
+  sPubName = Replace(sPubName, ">", "_")
+  sPubName = Replace(sPubName, " ", "_")
+  set refProd1 = prod1.CreateReferenceFromName(prod1.PartNumber & "/!" & oHB1.Name & "/" & oToPublish.Name)
+  set pub1 = pubs1.Add(sPubName)
+  pubs1.SetDirect sPubName, refProd1
+End Sub
+
+Function GetFirstInstanceName(strSearchedName , oProducts )
+		Dim strTmp As String
+		strTmp = ""
+		Dim i
+		For i = 1 To 100
+				strTmp = strSearchedName & "." & CStr(i)
+
+				On Error Resume Next
+
+				oProducts.Item(strTmp)
+				If Err.Number <> 0 Then
+						Err.Clear()
+            On Error GoTo 0
+						Exit For
+				End If
+
+				On Error GoTo 0
+
+		Next
+		GetFirstInstanceName = strTmp
+End Function
+
+sub GetMaterialFromCatalog(strPathCATMaterialFile, strMaterialName, iFamilyOut, iMaterialOut)
+  iFamilyOut = 0
+  iMaterialOut = 0
+
+ 'Check if CATMaterial file Exists
+  if (not (CATIA.FileSystem.FileExists(strPathCATMaterialFile) )) then
+    Exit sub
+  End if
+
+  Dim oMaterial_document
+  set oMaterial_document = Nothing
+
+  Set oMaterial_document = CATIA.Documents.Read(strPathCATMaterialFile)
+  if (not (oMaterial_document is Nothing)) then
+
+    'Get Material Families From Document
+    Dim i
+    Dim objFamily
+    Dim objCurrentMaterial
+    Dim strCurrentMaterialName
+    For i = 1 to  oMaterial_document.Families.Count
+      'Get current material Family
+      set objFamily = oMaterial_document.Families.Item(i)
+      Dim j
+      For j = 1 to objFamily.Materials.Count
+        'Get current material
+        set objCurrentMaterial = objFamily.Materials.Item(j)
+        strCurrentMaterialName = objCurrentMaterial.Name
+        if strCurrentMaterialName = strMaterialName then
+          iMaterialOut = j
+          iFamilyOut = i
+          oMaterial_document.Close
+          Exit sub
+        End if
+
+      Next
+
+    Next
+    oMaterial_document.Close
+  end if
+
+End sub
+
+Function toolCall0(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(0, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(1, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(0, 0, -1)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall0=absdatRef
+End Function
+
+Function toolCall1(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.name
+  Set sketch = Body.Sketches.Add(absRef)
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(sketch)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set factory2d = sketch.OpenEdition
+  Set Axis2D7 = Sketch.AbsoluteAxis
+  Set Line2D8 = Axis2D7.HorizontalReference
+  Line2D8.ReportName = 1
+  Set Line2D9 = Axis2D7.VerticalReference
+  Line2D9.ReportName = 2
+  Set constraints1 = Sketch.Constraints
+
+  Set startPoint = Factory2D.CreatePoint(-8, 0)
+  Set endPoint = Factory2D.CreatePoint(-8, 6.5)
+  Set line = factory2d.CreateLine(-8, 0, -8, 6.5)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-8, 6.5)
+  Set endPoint = Factory2D.CreatePoint(0, 6.5)
+  Set line = factory2d.CreateLine(-8, 6.5, 0, 6.5)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0, 6.5)
+  Set endPoint = Factory2D.CreatePoint(5.6843418860808e-14, 4)
+  Set line = factory2d.CreateLine(0, 6.5, 5.6843418860808e-14, 4)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(5.6843418860808e-14, 4)
+  Set endPoint = Factory2D.CreatePoint(299.233, 4)
+  Set line = factory2d.CreateLine(5.6843418860808e-14, 4, 299.233, 4)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(299.233, 4)
+  Set endPoint = Factory2D.CreatePoint(300, 3.233)
+  Set line = factory2d.CreateLine(299.233, 4, 300, 3.233)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(300, 3.233)
+  Set endPoint = Factory2D.CreatePoint(300, 0)
+  Set line = factory2d.CreateLine(300, 3.233, 300, 0)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(300, 0)
+  Set endPoint = Factory2D.CreatePoint(-8, 0)
+  Set line = factory2d.CreateLine(300, 0, -8, 0)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set pk1 = Factory2D.CreatePoint(300, 0)
+  Set pk2 = Factory2D.CreatePoint(-8, 0)
+  Set line = Factory2d.CreateLine(300, 0, -8, 0)
+  sketch.CenterLine = line
+  Set ref1 = wpart.CreateReferenceFromObject(pk1)
+  Set ref2 = wpart.CreateReferenceFromObject(pk2)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Sketch.CloseEdition
+  UpdateObjectErr wpart, Sketch, wPart.name & "/" & Body.name & "/" & Sketch.name
+  Set sketch3 = sketch
+  Set toolCall1=sketch3
+End Function
+
+Function toolCall3(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(300, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(300, 1, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(300, 0, -1)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall3=absdatRef
+End Function
+
+Function toolCall2(partdocument,wpart,body,HybridBody1)
+  set thread=nothing
+  isfaceconic = 0
+  set cylCatiaFace=GetFaceReferenceByPoint(partdocument,wpart,body,285.6165,4,0,-1,0,0,0.01,isfaceconic)
+  if not cylCatiaFace is nothing then
+     Set HybridBody1 = HybridBody1
+  Set absref=toolCall3(wpart,HybridBody1)
+     set plaCatiaFace=absref
+  If isfaceconic > 0 then
+     Set hypFact = wPart.HybridShapeFactory
+     Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(299.233,4,0)
+     HybridBody1.AppendHybridShape HybridShapePointCoord0
+     UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+     Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(272,4,0)
+     HybridBody1.AppendHybridShape HybridShapePointCoord1
+     UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+     Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+     Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+     Set threadfeatureline = hypFact.AddNewLinePtPt(Reference0, Reference1)
+     HybridBody1.AppendHybridShape threadfeatureline
+     UpdateObjectErr wPart, threadfeatureline, wPart.name & "/" & HybridBody1.name & "/" & threadfeatureline.name
+     Set threadfeaturelineRef = wPart.CreateReferenceFromGeometry(threadfeatureline)
+     Set intersectionRef = hypFact.AddNewIntersection(threadfeaturelineRef,plaCatiaFace)
+     intersectionRef.ExtendMode = 1
+     hybridBody1.AppendHybridShape intersectionRef
+     UpdateObjectErr wPart, intersectionRef, wPart.name & "/" & HybridBody1.name & "/" & intersectionRef.name
+     Set HybridShapePointCoord3 = hypFact.AddNewPointCoord(300,0,0)
+     HybridBody1.AppendHybridShape HybridShapePointCoord3
+     UpdateObjectErr wPart, HybridShapePointCoord3, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord3.name
+     set spaworkbench = CATIA.ActiveDocument.GetWorkbench("SPAWorkbench")
+     set pointmeasure = spaworkbench.GetMeasurable(HybridShapePointCoord3)
+     Distance = pointmeasure.GetMinimumDistance(intersectionRef)
+     hypFact.DeleteObjectForDatum intersectionRef
+     hypFact.DeleteObjectForDatum threadfeaturelineRef
+     hypFact.DeleteObjectForDatum Reference0
+     hypFact.DeleteObjectForDatum Reference1
+     hypFact.DeleteObjectForDatum HybridShapePointCoord3
+  End If    
+    if not cylCatiaFace is nothing then
+      wPart.InWorkObject = Body
+      Set thread = wpart.ShapeFactory.AddNewThreadWithOutRef()
+  If isfaceconic > 0 then
+      thread.Diameter =  Distance*2
+  Else
+      thread.Diameter = 8
+   End If    
+      thread.Pitch = 1.25
+      thread.Depth = 28
+      thread.LateralFaceElement = cylCatiaFace
+      thread.LimitFaceElement = plaCatiaFace
+      thread.name = "M8"
+      on error resume next
+      wpart.Update
+      if err.number<> 0 then 
+        err.clear()
+        thread.Depth = 27.6165
+        wpart.Update
+        if err.number<> 0 then 
+          err.clear()
+          thread.Depth = 27.233
+          wpart.Update
+          if err.number<> 0 then 
+            wpart.Inactivate thread
+          end if
+        end if
+      end if
+      on error goto 0
+    end if
+  end if
+
+  Set toolCall2=thread
+End Function
+
+Function toolCall4(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(0, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(1, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(0, 1, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall4=absdatRef
+End Function
+
+Function toolCall5(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.name
+  Set sketch = Body.Sketches.Add(absRef)
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(sketch)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set factory2d = sketch.OpenEdition
+  Set Axis2D7 = Sketch.AbsoluteAxis
+  Set Line2D8 = Axis2D7.HorizontalReference
+  Line2D8.ReportName = 1
+  Set Line2D9 = Axis2D7.VerticalReference
+  Line2D9.ReportName = 2
+  Set constraints1 = Sketch.Constraints
+
+  Set startPoint = Factory2D.CreatePoint(0, 3.9)
+  Set endPoint = Factory2D.CreatePoint(1.01999999999998, 3.9)
+  Set line = factory2d.CreateLine(0, 3.9, 1.01999999999998, 3.9)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(1.01999999999998, 3.9)
+  Set endPoint = Factory2D.CreatePoint(1.01999999999998, 4)
+  Set line = factory2d.CreateLine(1.01999999999998, 3.9, 1.01999999999998, 4)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0.897198888030875, 4.01931655289578)
+  Set endPoint = Factory2D.CreatePoint(1.01999999999998, 4)
+  Set cir = Factory2D.CreateCircle(1.01999999999998, 4.40000000000001, 0.400000000000013, 4.40034685882215, 4.71238898038469)
+  cir.StartPoint = startPoint
+  cir.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(cir)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0.897198888030875, 4.01931655289578)
+  Set endPoint = Factory2D.CreatePoint(0, 4.30873554903478)
+  Set line = factory2d.CreateLine(0.897198888030875, 4.01931655289578, 0, 4.30873554903478)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0, 4.30873554903478)
+  Set endPoint = Factory2D.CreatePoint(0, 3.9)
+  Set line = factory2d.CreateLine(0, 4.30873554903478, 0, 3.9)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set pk1 = Factory2D.CreatePoint(1.01999999999998, 0)
+  Set pk2 = Factory2D.CreatePoint(0, 0)
+  Set line = Factory2d.CreateLine(1.01999999999998, 0, 0, 0)
+  sketch.CenterLine = line
+  Set ref1 = wpart.CreateReferenceFromObject(pk1)
+  Set ref2 = wpart.CreateReferenceFromObject(pk2)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Sketch.CloseEdition
+  UpdateObjectErr wpart, Sketch, wPart.name & "/" & Body.name & "/" & Sketch.name
+  Set sketch5 = sketch
+  Set toolCall5=sketch5
+End Function
+
+Function toolCall6(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(0, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(1, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(0, 1, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall6=absdatRef
+End Function
+
+Function toolCall7(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.name
+  Set sketch = Body.Sketches.Add(absRef)
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(sketch)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set factory2d = sketch.OpenEdition
+  Set Axis2D7 = Sketch.AbsoluteAxis
+  Set Line2D8 = Axis2D7.HorizontalReference
+  Line2D8.ReportName = 1
+  Set Line2D9 = Axis2D7.VerticalReference
+  Line2D9.ReportName = 2
+  Set constraints1 = Sketch.Constraints
+
+  Set startPoint = Factory2D.CreatePoint(0, 4.21931655289578)
+  Set endPoint = Factory2D.CreatePoint(0.277198888030895, 4.21931655289578)
+  Set line = factory2d.CreateLine(0, 4.21931655289578, 0.277198888030895, 4.21931655289578)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0, 4.6)
+  Set endPoint = Factory2D.CreatePoint(0.277198888030895, 4.21931655289578)
+  Set cir = Factory2D.CreateCircle(0.4, 4.6, 0.4, 3.14159265358979, 4.40034685882215)
+  cir.StartPoint = startPoint
+  cir.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(cir)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0, 4.6)
+  Set endPoint = Factory2D.CreatePoint(0, 4.21931655289578)
+  Set line = factory2d.CreateLine(0, 4.6, 0, 4.21931655289578)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set pk1 = Factory2D.CreatePoint(300, 0)
+  Set pk2 = Factory2D.CreatePoint(-8, 0)
+  Set line = Factory2d.CreateLine(300, 0, -8, 0)
+  sketch.CenterLine = line
+  Set ref1 = wpart.CreateReferenceFromObject(pk1)
+  Set ref2 = wpart.CreateReferenceFromObject(pk2)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Sketch.CloseEdition
+  UpdateObjectErr wpart, Sketch, wPart.name & "/" & Body.name & "/" & Sketch.name
+  Set sketch7 = sketch
+  Set toolCall7=sketch7
+End Function
+
+Function toolCall8(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(0, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(1, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(0, 1, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall8=absdatRef
+End Function
+
+Function toolCall9(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.name
+  Set sketch = Body.Sketches.Add(absRef)
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(sketch)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set factory2d = sketch.OpenEdition
+  Set Axis2D7 = Sketch.AbsoluteAxis
+  Set Line2D8 = Axis2D7.HorizontalReference
+  Line2D8.ReportName = 1
+  Set Line2D9 = Axis2D7.VerticalReference
+  Line2D9.ReportName = 2
+  Set constraints1 = Sketch.Constraints
+
+  Set startPoint = Factory2D.CreatePoint(-8, 0)
+  Set endPoint = Factory2D.CreatePoint(-8, 3.45)
+  Set line = factory2d.CreateLine(-8, 0, -8, 3.45)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-8, 3.45)
+  Set endPoint = Factory2D.CreatePoint(-7.74019237886467, 3)
+  Set line = factory2d.CreateLine(-8, 3.45, -7.74019237886467, 3)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-7.74019237886467, 3)
+  Set endPoint = Factory2D.CreatePoint(-4, 3)
+  Set line = factory2d.CreateLine(-7.74019237886467, 3, -4, 3)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-4, 3)
+  Set endPoint = Factory2D.CreatePoint(-4, 0)
+  Set line = factory2d.CreateLine(-4, 3, -4, 0)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-4, 0)
+  Set endPoint = Factory2D.CreatePoint(-8, 0)
+  Set line = factory2d.CreateLine(-4, 0, -8, 0)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set pk1 = Factory2D.CreatePoint(-4, 0)
+  Set pk2 = Factory2D.CreatePoint(-8, 0)
+  Set line = Factory2d.CreateLine(-4, 0, -8, 0)
+  sketch.CenterLine = line
+  Set ref1 = wpart.CreateReferenceFromObject(pk1)
+  Set ref2 = wpart.CreateReferenceFromObject(pk2)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Sketch.CloseEdition
+  UpdateObjectErr wpart, Sketch, wPart.name & "/" & Body.name & "/" & Sketch.name
+  Set sketch9 = sketch
+  Set toolCall9=sketch9
+End Function
+
+Function toolCall10(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(0, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(1, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(0, 1, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall10=absdatRef
+End Function
+
+Function toolCall11(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.name
+  Set sketch = Body.Sketches.Add(absRef)
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(sketch)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set factory2d = sketch.OpenEdition
+  Set Axis2D7 = Sketch.AbsoluteAxis
+  Set Line2D8 = Axis2D7.HorizontalReference
+  Line2D8.ReportName = 1
+  Set Line2D9 = Axis2D7.VerticalReference
+  Line2D9.ReportName = 2
+  Set constraints1 = Sketch.Constraints
+
+  Set startPoint = Factory2D.CreatePoint(-8.1, 5.7)
+  Set endPoint = Factory2D.CreatePoint(-8, 5.7)
+  Set line = factory2d.CreateLine(-8.1, 5.7, -8, 5.7)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-7.2, 6.5)
+  Set endPoint = Factory2D.CreatePoint(-8, 5.7)
+  Set cir = Factory2D.CreateCircle(-7.2, 5.7, 0.800000000000001, 1.5707963267949, 3.14159265358979)
+  cir.StartPoint = startPoint
+  cir.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(cir)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-7.2, 6.5)
+  Set endPoint = Factory2D.CreatePoint(-7.2, 6.6)
+  Set line = factory2d.CreateLine(-7.2, 6.5, -7.2, 6.6)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-7.2, 6.6)
+  Set endPoint = Factory2D.CreatePoint(-8.1, 6.6)
+  Set line = factory2d.CreateLine(-7.2, 6.6, -8.1, 6.6)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-8.1, 6.6)
+  Set endPoint = Factory2D.CreatePoint(-8.1, 5.7)
+  Set line = factory2d.CreateLine(-8.1, 6.6, -8.1, 5.7)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set pk1 = Factory2D.CreatePoint(-7.2, 0)
+  Set pk2 = Factory2D.CreatePoint(-8, 0)
+  Set line = Factory2d.CreateLine(-7.2, 0, -8, 0)
+  sketch.CenterLine = line
+  Set ref1 = wpart.CreateReferenceFromObject(pk1)
+  Set ref2 = wpart.CreateReferenceFromObject(pk2)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Sketch.CloseEdition
+  UpdateObjectErr wpart, Sketch, wPart.name & "/" & Body.name & "/" & Sketch.name
+  Set sketch11 = sketch
+  Set toolCall11=sketch11
+End Function
+
+Function toolCall12(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(-8, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(-8, 0, -1)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(-8, 1, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall12=absdatRef
+End Function
+
+Function toolCall13(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.name
+  Set sketch = Body.Sketches.Add(absRef)
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(sketch)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set factory2d = sketch.OpenEdition
+  Set Axis2D7 = Sketch.AbsoluteAxis
+  Set Line2D8 = Axis2D7.HorizontalReference
+  Line2D8.ReportName = 1
+  Set Line2D9 = Axis2D7.VerticalReference
+  Line2D9.ReportName = 2
+  Set constraints1 = Sketch.Constraints
+
+  Set startPoint = Factory2D.CreatePoint(-3, -1.73205080756888)
+  Set endPoint = Factory2D.CreatePoint(0, -3.46410161513775)
+  Set line = factory2d.CreateLine(-3, -1.73205080756888, 0, -3.46410161513775)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0, -3.46410161513775)
+  Set endPoint = Factory2D.CreatePoint(3, -1.73205080756888)
+  Set line = factory2d.CreateLine(0, -3.46410161513775, 3, -1.73205080756888)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(3, -1.73205080756888)
+  Set endPoint = Factory2D.CreatePoint(3, 1.73205080756888)
+  Set line = factory2d.CreateLine(3, -1.73205080756888, 3, 1.73205080756888)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(3, 1.73205080756888)
+  Set endPoint = Factory2D.CreatePoint(0, 3.46410161513775)
+  Set line = factory2d.CreateLine(3, 1.73205080756888, 0, 3.46410161513775)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(0, 3.46410161513775)
+  Set endPoint = Factory2D.CreatePoint(-3, 1.73205080756888)
+  Set line = factory2d.CreateLine(0, 3.46410161513775, -3, 1.73205080756888)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-3, 1.73205080756888)
+  Set endPoint = Factory2D.CreatePoint(-3, -1.73205080756888)
+  Set line = factory2d.CreateLine(-3, 1.73205080756888, -3, -1.73205080756888)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Sketch.CloseEdition
+  UpdateObjectErr wpart, Sketch, wPart.name & "/" & Body.name & "/" & Sketch.name
+  Set sketch14 = sketch
+  Set toolCall13=sketch14
+End Function
+
+Function toolCall14(wpart,HybridBody1)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody1, wPart.name & "/" & HybridBody1.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(0, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(1, 0, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(0, 1, 0)
+  HybridBody1.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody1.name & "/" & HybridShapePointCoord2.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set absPlane = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  HybridBody1.AppendHybridShape absPlane
+  UpdateObjectErr wPart, absPlane, wPart.name & "/" & HybridBody1.name & "/" & absPlane.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlane)
+
+  Set datpoint1 = hypFact.AddNewPointDatum(Reference0)
+  HybridBody1.AppendHybridShape datpoint1
+  Set datpoint2 = hypFact.AddNewPointDatum(Reference1)
+  HybridBody1.AppendHybridShape datpoint2
+  Set datpoint3 = hypFact.AddNewPointDatum(Reference2)
+  HybridBody1.AppendHybridShape datpoint3
+  Set datplane1 = hypFact.AddNewPlaneDatum(absRef)
+  HybridBody1.AppendHybridShape datplane1
+
+  hypFact.DeleteObjectForDatum Reference0
+  hypFact.DeleteObjectForDatum Reference1
+  hypFact.DeleteObjectForDatum Reference2
+  hypFact.DeleteObjectForDatum absRef
+
+  Set absdatRef = wPart.CreateReferenceFromGeometry(datplane1)
+
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody1.name
+  wPart.InWorkObject = backWork
+  Set toolCall14=absdatRef
+End Function
+
+Function toolCall15(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.name
+  Set sketch = Body.Sketches.Add(absRef)
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(sketch)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set factory2d = sketch.OpenEdition
+  Set Axis2D7 = Sketch.AbsoluteAxis
+  Set Line2D8 = Axis2D7.HorizontalReference
+  Line2D8.ReportName = 1
+  Set Line2D9 = Axis2D7.VerticalReference
+  Line2D9.ReportName = 2
+  Set constraints1 = Sketch.Constraints
+
+  Set startPoint = Factory2D.CreatePoint(-4, 0)
+  Set endPoint = Factory2D.CreatePoint(-4, 3)
+  Set line = factory2d.CreateLine(-4, 0, -4, 3)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-4, 3)
+  Set endPoint = Factory2D.CreatePoint(-2.26794919243112, 0)
+  Set line = factory2d.CreateLine(-4, 3, -2.26794919243112, 0)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set startPoint = Factory2D.CreatePoint(-2.26794919243112, 0)
+  Set endPoint = Factory2D.CreatePoint(-4, 0)
+  Set line = factory2d.CreateLine(-2.26794919243112, 0, -4, 0)
+  line.StartPoint = startPoint
+  line.EndPoint = endPoint
+  Set ref1 = wpart.CreateReferenceFromObject(startPoint)
+  Set ref2 = wpart.CreateReferenceFromObject(endPoint)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Set pk1 = Factory2D.CreatePoint(-2.26794919243112, 0)
+  Set pk2 = Factory2D.CreatePoint(-4, 0)
+  Set line = Factory2d.CreateLine(-2.26794919243112, 0, -4, 0)
+  sketch.CenterLine = line
+  Set ref1 = wpart.CreateReferenceFromObject(pk1)
+  Set ref2 = wpart.CreateReferenceFromObject(pk2)
+  Set ref3 = wpart.CreateReferenceFromObject(line)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref1)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref2)
+  Set constraint1 = constraints1.AddMonoEltCst(catCstTypeReference, ref3)
+
+  Sketch.CloseEdition
+  UpdateObjectErr wpart, Sketch, wPart.name & "/" & Body.name & "/" & Sketch.name
+  Set sketch16 = sketch
+  Set toolCall15=sketch16
+End Function
+
+Function toolCall16(wpart,HybridBody2)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody2, wPart.name & "/" & HybridBody2.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(0, 0, 0)
+  HybridShapePointCoord0.Name = "PointOfCoincidenceStart:IP1"
+  HybridBody2.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(0, 0, -1)
+  HybridShapePointCoord1.Name = "PointOfCoincidenceEnd_X:IP1"
+  HybridBody2.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(0, 1, 0)
+  HybridShapePointCoord2.Name = "PointOfCoincidenceEnd_Y:IP1"
+  HybridBody2.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord2.name
+  Set HybridShapePointCoord3 = hypFact.AddNewPointCoord(1, 0, 0)
+  HybridShapePointCoord3.Name = "PointOfCoincidenceEnd_Z:IP1"
+  HybridBody2.AppendHybridShape HybridShapePointCoord3
+  UpdateObjectErr wPart, HybridShapePointCoord3, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord3.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set Reference3 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord3)
+  Set absPlaneOXY = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  absPlaneOXY.Name = "PlaneOffset:IP1"
+  HybridBody2.AppendHybridShape absPlaneOXY
+  UpdateObjectErr wPart, absPlaneOXY, wPart.name & "/" & HybridBody2.name & "/" & absPlaneOXY.name
+  Set absPlaneOXZ = hypFact.AddNewPlane3Points(Reference0, Reference3, Reference1)
+  absPlaneOXZ.Name = "PlaneAngular:IP1"
+  HybridBody2.AppendHybridShape absPlaneOXZ
+  UpdateObjectErr wPart, absPlaneOXZ, wPart.name & "/" & HybridBody2.name & "/" & absPlaneOXZ.name
+  Set lineOX = hypFact.AddNewLinePtPt(Reference0, Reference1)
+  lineOX.Name = "LineCoincidence_X:IP1"
+  HybridBody2.AppendHybridShape lineOX
+  UpdateObjectErr wPart, lineOX, wPart.name & "/" & HybridBody2.name & "/" & lineOX.name
+  Set lineOY = hypFact.AddNewLinePtPt(Reference0, Reference2)
+  lineOY.Name = "LineCoincidence_Y:IP1"
+  HybridBody2.AppendHybridShape lineOY
+  UpdateObjectErr wPart, lineOY, wPart.name & "/" & HybridBody2.name & "/" & lineOY.name
+  Set lineOZ = hypFact.AddNewLinePtPt(Reference0, Reference3)
+  lineOZ.Name = "LineCoincidence:IP1"
+  HybridBody2.AppendHybridShape lineOZ
+  UpdateObjectErr wPart, lineOZ, wPart.name & "/" & HybridBody2.name & "/" & lineOZ.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlaneOXY)
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody2.Name
+  wPart.InWorkObject = backWork
+  Set toolCall16=absref
+End Function
+
+Function toolCall17(wpart,HybridBody2)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody2, wPart.name & "/" & HybridBody2.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(-8, 0, 0)
+  HybridShapePointCoord0.Name = "PointOfCoincidenceStart:IP2"
+  HybridBody2.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(-8, 0, -1)
+  HybridShapePointCoord1.Name = "PointOfCoincidenceEnd_X:IP2"
+  HybridBody2.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(-8, 1, 0)
+  HybridShapePointCoord2.Name = "PointOfCoincidenceEnd_Y:IP2"
+  HybridBody2.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord2.name
+  Set HybridShapePointCoord3 = hypFact.AddNewPointCoord(-7, 0, 0)
+  HybridShapePointCoord3.Name = "PointOfCoincidenceEnd_Z:IP2"
+  HybridBody2.AppendHybridShape HybridShapePointCoord3
+  UpdateObjectErr wPart, HybridShapePointCoord3, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord3.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set Reference3 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord3)
+  Set absPlaneOXY = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  absPlaneOXY.Name = "PlaneOffset:IP2"
+  HybridBody2.AppendHybridShape absPlaneOXY
+  UpdateObjectErr wPart, absPlaneOXY, wPart.name & "/" & HybridBody2.name & "/" & absPlaneOXY.name
+  Set absPlaneOXZ = hypFact.AddNewPlane3Points(Reference0, Reference3, Reference1)
+  absPlaneOXZ.Name = "PlaneAngular:IP2"
+  HybridBody2.AppendHybridShape absPlaneOXZ
+  UpdateObjectErr wPart, absPlaneOXZ, wPart.name & "/" & HybridBody2.name & "/" & absPlaneOXZ.name
+  Set lineOX = hypFact.AddNewLinePtPt(Reference0, Reference1)
+  lineOX.Name = "LineCoincidence_X:IP2"
+  HybridBody2.AppendHybridShape lineOX
+  UpdateObjectErr wPart, lineOX, wPart.name & "/" & HybridBody2.name & "/" & lineOX.name
+  Set lineOY = hypFact.AddNewLinePtPt(Reference0, Reference2)
+  lineOY.Name = "LineCoincidence_Y:IP2"
+  HybridBody2.AppendHybridShape lineOY
+  UpdateObjectErr wPart, lineOY, wPart.name & "/" & HybridBody2.name & "/" & lineOY.name
+  Set lineOZ = hypFact.AddNewLinePtPt(Reference0, Reference3)
+  lineOZ.Name = "LineCoincidence:IP2"
+  HybridBody2.AppendHybridShape lineOZ
+  UpdateObjectErr wPart, lineOZ, wPart.name & "/" & HybridBody2.name & "/" & lineOZ.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlaneOXY)
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody2.Name
+  wPart.InWorkObject = backWork
+  Set toolCall17=absref
+End Function
+
+Function toolCall18(wpart,HybridBody2)
+  set backWork = wPart.InWorkObject 
+  UpdateObjectErr wPart, HybridBody2, wPart.name & "/" & HybridBody2.name
+  Set hypFact = wPart.HybridShapeFactory
+  Set HybridShapePointCoord0 = hypFact.AddNewPointCoord(300, 0, 0)
+  HybridShapePointCoord0.Name = "PointOfCoincidenceStart:IP3"
+  HybridBody2.AppendHybridShape HybridShapePointCoord0
+  UpdateObjectErr wPart, HybridShapePointCoord0, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord0.name
+  Set HybridShapePointCoord1 = hypFact.AddNewPointCoord(300, 0, -1)
+  HybridShapePointCoord1.Name = "PointOfCoincidenceEnd_X:IP3"
+  HybridBody2.AppendHybridShape HybridShapePointCoord1
+  UpdateObjectErr wPart, HybridShapePointCoord1, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord1.name
+  Set HybridShapePointCoord2 = hypFact.AddNewPointCoord(300, 1, 0)
+  HybridShapePointCoord2.Name = "PointOfCoincidenceEnd_Y:IP3"
+  HybridBody2.AppendHybridShape HybridShapePointCoord2
+  UpdateObjectErr wPart, HybridShapePointCoord2, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord2.name
+  Set HybridShapePointCoord3 = hypFact.AddNewPointCoord(301, 0, 0)
+  HybridShapePointCoord3.Name = "PointOfCoincidenceEnd_Z:IP3"
+  HybridBody2.AppendHybridShape HybridShapePointCoord3
+  UpdateObjectErr wPart, HybridShapePointCoord3, wPart.name & "/" & HybridBody2.name & "/" & HybridShapePointCoord3.name
+  Set Reference0 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord0)
+  Set Reference1 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord1)
+  Set Reference2 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord2)
+  Set Reference3 = wPart.CreateReferenceFromGeometry(HybridShapePointCoord3)
+  Set absPlaneOXY = hypFact.AddNewPlane3Points(Reference0, Reference1, Reference2)
+  absPlaneOXY.Name = "PlaneOffset:IP3"
+  HybridBody2.AppendHybridShape absPlaneOXY
+  UpdateObjectErr wPart, absPlaneOXY, wPart.name & "/" & HybridBody2.name & "/" & absPlaneOXY.name
+  Set absPlaneOXZ = hypFact.AddNewPlane3Points(Reference0, Reference3, Reference1)
+  absPlaneOXZ.Name = "PlaneAngular:IP3"
+  HybridBody2.AppendHybridShape absPlaneOXZ
+  UpdateObjectErr wPart, absPlaneOXZ, wPart.name & "/" & HybridBody2.name & "/" & absPlaneOXZ.name
+  Set lineOX = hypFact.AddNewLinePtPt(Reference0, Reference1)
+  lineOX.Name = "LineCoincidence_X:IP3"
+  HybridBody2.AppendHybridShape lineOX
+  UpdateObjectErr wPart, lineOX, wPart.name & "/" & HybridBody2.name & "/" & lineOX.name
+  Set lineOY = hypFact.AddNewLinePtPt(Reference0, Reference2)
+  lineOY.Name = "LineCoincidence_Y:IP3"
+  HybridBody2.AppendHybridShape lineOY
+  UpdateObjectErr wPart, lineOY, wPart.name & "/" & HybridBody2.name & "/" & lineOY.name
+  Set lineOZ = hypFact.AddNewLinePtPt(Reference0, Reference3)
+  lineOZ.Name = "LineCoincidence:IP3"
+  HybridBody2.AppendHybridShape lineOZ
+  UpdateObjectErr wPart, lineOZ, wPart.name & "/" & HybridBody2.name & "/" & lineOZ.name
+  Set absRef = wPart.CreateReferenceFromGeometry(absPlaneOXY)
+  UpdatePartErr wPart, wPart.name & "/" & HybridBody2.Name
+  wPart.InWorkObject = backWork
+  Set toolCall18=absref
+End Function
+
+Sub CreatePart1
+  On Error Resume Next
+
+  Set SaveCaseDoc = CATIA.Documents.Item("Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart")
+
+  If (Err.Number <> 0) Then
+    ucaseName = GetUCaseName("Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart")
+    Set SaveCaseDoc = CATIA.Documents.Item(ucaseName)
+  End If
+
+  Set PartDocument = SaveCaseDoc
+
+  If (IsObject(PartDocument)) Then
+    PartDocument.Activate
+    Exit Sub
+  End If
+
+  Set fso = CreateObject("Scripting.FileSystemObject")
+
+  If (fso.FileExists(storePath & "Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart")) Then
+    CATIA.Documents.Open(storePath & "Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart")
+    Set fso = Nothing
+    Exit Sub
+  ElseIf (fso.FileExists(storePath & GetUCaseName("Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart"))) Then
+    CATIA.Documents.Open(storePath & GetUCaseName("Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart"))
+    Set fso = Nothing
+    Exit Sub
+  End If
+
+  Set fso = Nothing
+
+  On Error Goto 0
+
+  Set PartDocument = CATIA.Documents.Add("Part")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("NB", "Cylinder head screw DIN 912 M8x300 07015.080.300(High)")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("NN", "DIN 912")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("NT", "Hexagon socket head cap screws")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("NBSYN", "Cylinder head screw DIN 912 $NENN. $CNSORDERNO.($LOD.)")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("LINA", "Cylinder head screw DIN 912 M8x300 07015.080.300")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("CATALOG", "Fabory")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("ROWDESC", "M8x300")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("OFFICIAL_STANDARD_NUMBERS", "DIN 912")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("CNSORDERNO", "07015.080.300")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("NENNID", "M8X300")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("D", "8.0")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("L", "300.0")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("BRAND", "Fabory")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("STANDARD", "DIN 912")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("THREAD", "Metric thread")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("THREADDIRECTIO", "Right")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("TYPE", "Socket cap screw")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("BASICMATERIAL", "Steel")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("GRADE", "10.9")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("SURFACETREATME", "Plain")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("HEADSHAPE", "Cylindrical head")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("DRIVINGFFEATURE", "Hexagon socket")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("CNSMASSEXACT", "0.11860")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("COMPARABLESTAN", "ISO4762,ASMEB18.3.1M,BS4168-1,NEN1241,NFE25-125")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("ROHS", "Y")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("EANCODE", "8717077054691")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("INTRASTATCODE", "7318156890")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("ECLASS", "23-11-06-27")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("UNSPSC", "31161605")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("ETIM", "EC002356")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("URL", "https://www.fabory.com/en-GB/p/07015080300")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("PACKAGING", "50")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("TL", "0.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("D3", "6.466")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("P", "1.250")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("B", "28.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("LS", "265.750")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("LG", "272.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("DK", "13.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("DA", "9.200")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("DS", "8.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("E", "6.860")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("F", "1.020")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("K", "8.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("R", "0.400")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("S", "6.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("T", "4.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("V", "0.800")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("DW", "12.330")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("W", "3.000")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("LOD", "High")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("VENDOR", "FABORY")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("SUPPLIER", "FABORY")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("ARTICLENO", "Cylinder head screw DIN 912 M8x300 07015.080.300(High)")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("BOMINFO", "Cylinder head screw DIN 912 M8x300 07015.080.300")
+  Set unused1 = Partdocument.Product.UserRefProperties.CreateString("CREATOR", "CADENAS GmbH")
+  Partdocument.Product.PartNumber = "Cylinder head screw DIN 912 M8x300 07015.080.300(High)"
+  Partdocument.Product.Definition = "Cadenas PARTsolutions"
+  Partdocument.Product.DescriptionRef = "Hexagon socket head cap screws"
+  Set mident = Partdocument.Product.UserRefProperties.CreateString("PSOL_MIDENT", "{$CADENAS_DATA/23d-libs/fabory/2_socket_products_and_set_screws/din_912.prj},265 {M=Nenngewinde},{VTYP=3D},{NB=Cylinder head screw DIN 912 M8x300 07015.080.300(High)},{LINA=Cylinder head screw DIN 912 M8x300 07015.080.300},{NN=DIN 912},{DATE=13.02.2023 21:14:45},{GEOMDATE=13.03.2019 09:47:46},{VERSION=},{LINEID=63800},{WBVAR=LOD},{WBNUMERIC=}  {NB=Zylinderschraube DIN 912 M8x300 07015.080.300(High)},{LINA=Zylinderschraube DIN 912 M8x30007015.080.300},{KT=DUMMY},{CNSORDERNO=07015.080.300},{NENNID=M8X300},{D=8.0},{L=300.0},{BRAND=Fabory},{STANDARD=DIN 912},{THREAD=Metric thread},{THREADDIRECTIO=Right},{STYLE=},{TYPE=Socket cap screw},{BASICMATERIAL=Steel},{GRADE=10.9},{SURFACETREATME=Plain},{HEADSHAPE=Cylindrical head},{DRIVINGFFEATURE=Hexagon socket},{COLOR=},{CNSMASSEXACT=0.11860},{COMPARABLESTAN=ISO4762,ASMEB18.3.1M,BS4168-1,NEN1241,NFE25-125},{ADDITIONALINFO=},{ROHS=Y},{APPROVAL=},{EANCODE=8717077054691},{INTRASTATCODE=7318156890},{ECLASS=23-11-06-27},{UNSPSC=31161605},{ETIM=EC002356},{URL=https://www.fabory.com/en-GB/p/07015080300},{PACKAGING=50},{TL=0.000},{VARIANT=1},{FAB_NENN=M8x300},{FAB_GEO=b=28;d=M8;dk (max.)=13;Full thread L ?=35;k (max.)=8;Length (L)=300;P=1.25;s=6},{FAB_ARTICLENUMBER=},{FABNETWEIGHT=118.600},{NENN=M8x300},{GEWINDE=0},{D3=6.466},{P=1.250},{DIN962THREAD=},{DIN962OPT1=},{OPTIONS1F='',' - ','din_962_std_kopf.jpg','-Z0','Z0 Scheibe DIN 6902 Form C','din_962_z1.jpg','-Z1','Z1 Scheibe DIN 6902 Form A','din_962_z2.jpg','-Z2','Z2 Scheibe DIN 6902 Form B','din_962_z3.jpg'},{DIN962OPT2=},{OPTIONS2L='',' - ','din_962_std_mid.jpg','-S','S Splintloch','din_962_s_1.jpg'},{DIN962OPT3=},{OPTIONSS='',' - ','din_962_std_gew.jpg','-SC','SC Schabenut','din_962_sc.jpg','-FL','FL Kegelstumpf','din_962_fl.jpg','-CN','CN Spitze','din_962_cn.jpg','-CH','CH Kegelkuppe','din_962_ch.jpg','-CP','CP Ringschneide','din_962_cp.jpg','-TC','TC Spitze abgeflacht','din_962_tc.jpg','-RL','RL ohne Kuppe','din_962_rl.jpg','-RN','RN Linsenkuppe','din_962_rn.jpg','-SD','SD Kurzer Zapfen','din_962_sd.jpg','-LD','LD Lange Zapfen','din_962_ld.jpg'},{B=28.000},{VERS=2.000},{BX=28.000},{BXNENN=},{LS=265.75},{LG=272},{DK=13.000},{DA=9.200},{DS=8.000},{E=6.860},{F=1.020},{K=8.000},{R=0.400},{S=6.000},{T=4.000},{V=0.800},{DW=12.330},{W=3.000},{Z1H=2.000},{Z1D2=16.000},{SCLN=6.250},{SCDN=6.000},{SCLK=3.750},{Z0H=2.000},{Z0D2=15.000},{Z2H=2.000},{Z2D2=24.000},{SD1=2.000},{SLE=4.000},{SKD2=2.000},{FLDP=5.500},{CPDZ=5.000},{TCDT=2.000},{SDDP=5.500},{SDZ1=2.000},{LDDP=5.500},{LDZ2=4.000},{ZH=0.000},{XLH=0},{DIN962FTHREAD=0},{CNSAVOID=0},{DIST=1.333333},{LOD=High},{LINK1=07015},{LINK2=080},{LINK3=300},{INFOPATH=https://www.fabory.com/en-GB/p/07015080300},{STANDARDSMALL=din_912.png}")
+
+  set wpart=partDocument.Part
+  Dim skCoord(8)
+  Dim Body
+  Set Body = wPart.MainBody
+  Body.Name="Cylinder head screw DIN 912 M8x300 07015.080.300(High)"
+
+  Dim HybridBody1
+  Set HybridBody1 = wPart.HybridBodies.Add
+  HybridBody1.Name="Cylinder head screw DIN 912 M8x300 07015.080.300(High) Geo"
+
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(wPart.OriginElements.PlaneXY )
+  CATIA.ActiveDocument.Selection.Add(wPart.OriginElements.PlaneYZ )
+  CATIA.ActiveDocument.Selection.Add(wPart.OriginElements.PlaneZX )
+  CATIA.ActiveDocument.Selection.Add(HybridBody1)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set absref=toolCall0(wpart,HybridBody1)
+  Set sketch3=toolCall1(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.Name
+  Set shaft = wPart.ShapeFactory.AddNewShaft(sketch3)
+  shaft.firstAngle.value = 0
+  shaft.SecondAngle.value = 360
+  UpdatePartErr wPart, wPart.name & "/" & Body.name & "/" & shaft.name
+  Set thread4=toolCall2(partdocument,wpart,body,HybridBody1)
+  Set absref=toolCall4(wpart,HybridBody1)
+  Set sketch5=toolCall5(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.Name
+  Set shaft = wPart.ShapeFactory.AddNewShaft(sketch5)
+  shaft.firstAngle.value = 0
+  shaft.SecondAngle.value = 360
+  UpdatePartErr wPart, wPart.name & "/" & Body.name & "/" & shaft.name
+  Set absref=toolCall6(wpart,HybridBody1)
+  Set sketch7=toolCall7(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.Name
+  Set shaft = wPart.ShapeFactory.AddNewShaft(sketch7)
+  shaft.firstAngle.value = 0
+  shaft.SecondAngle.value = 360
+  UpdatePartErr wPart, wPart.name & "/" & Body.name & "/" & shaft.name
+  Set absref=toolCall8(wpart,HybridBody1)
+  Set sketch9=toolCall9(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.Name
+  Set groove = wPart.ShapeFactory.AddNewGroove(sketch9)
+  groove.FirstAngle.Value = 0
+  groove.SecondAngle.Value = 360
+  UpdatePartErr wPart, wPart.name & "/" & Body.name & "/" & groove.name
+  Set absref=toolCall10(wpart,HybridBody1)
+  Set sketch11=toolCall11(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.Name
+  Set groove = wPart.ShapeFactory.AddNewGroove(sketch11)
+  groove.FirstAngle.Value = 0
+  groove.SecondAngle.Value = 360
+  UpdatePartErr wPart, wPart.name & "/" & Body.name & "/" & groove.name
+  Set absref=toolCall12(wpart,HybridBody1)
+  Set sketch14=toolCall13(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.Name
+  Set pocket = wPart.ShapeFactory.AddNewPocket(sketch14, 4)
+  pocket.DirectionOrientation = 0
+  UpdatePartErr wPart, wPart.name & "/" & Body.name & "/" & pocket.name
+  Set absref=toolCall14(wpart,HybridBody1)
+  Set sketch16=toolCall15(wpart,body,absref)
+  UpdateObjectErr wPart, Body, wPart.name & "/" & Body.Name
+  Set groove = wPart.ShapeFactory.AddNewGroove(sketch16)
+  groove.FirstAngle.Value = 0
+  groove.SecondAngle.Value = 360
+  UpdatePartErr wPart, wPart.name & "/" & Body.name & "/" & groove.name
+  Dim bodycurrrent
+  Set bodycurrrent = Body
+
+  Dim HybridBody2
+  Set HybridBody2 = wPart.HybridBodies.Add
+  HybridBody2.Name="ConnectionBody"
+
+  CATIA.ActiveDocument.Selection.Clear
+  CATIA.ActiveDocument.Selection.Add(HybridBody2)
+  CATIA.ActiveDocument.Selection.VisProperties.SetShow(1)
+  CATIA.ActiveDocument.Selection.Clear
+
+  Set absref=toolCall16(wpart,HybridBody2)
+  Set absref=toolCall17(wpart,HybridBody2)
+  Set absref=toolCall18(wpart,HybridBody2)
+  CATIA.ActiveDocument.selection.clear
+  CATIA.ActiveDocument.selection.add(body)
+  CATIA.ActiveDocument.selection.VisProperties.SetRealColor 176, 176, 176,1
+  CATIA.ActiveDocument.selection.VisProperties.SetRealOpacity 255,1
+
+
+  wPart.InWorkObject = Body
+  ProcessDocumentBeforeSave PartDocument, "Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart"
+  wpart.Update
+  SaveDocument PartDocument, "Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart"
+End Sub
+
+Sub CreatePSolMain()
+  On Error Resume Next
+
+  Set PartDocument = CATIA.Documents.Item("Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart")
+
+  If (IsObject(PartDocument)) Then
+    PartDocument.Activate
+    Exit Sub
+  End If
+
+  If (IsEmpty(readSPath)) Then
+    Exit Sub
+  End If
+
+  Set fso = CreateObject("Scripting.FileSystemObject")
+
+  If (fso.FileExists(storePath & "Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart")) Then
+    CATIA.Documents.Open(storePath & "Cylinder_head_screw_DIN_912_M8x300_07015_080_300_High_.CATPart")
+    Set fso = Nothing
+    Exit Sub
+  End If
+
+  Set fso = Nothing
+
+  On Error Goto 0
+
+  CreatePart1
+
+
+End Sub
+
+Sub CATMain()
+  CreatePSolMain
+End Sub
